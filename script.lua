@@ -24,7 +24,8 @@ local S = {
     g = false, h = false, i = false, j = 16, k = 50,
     l = true, m = true, n = false, p = "Fruit",
     r = "Sea3", s = nil, t = false, u = 80, v = "stop",
-    w = false, x = true, y = true, z = true
+    w = false, x = true, y = true, z = true,
+    afMode = "quest"
 }
 
 local function tw(o, pr, t)
@@ -41,14 +42,22 @@ end
 local function sc()
     pcall(function()
         if not isfolder(CF) then makefolder(CF) end
-        writefile(CFG, HS:JSONEncode({j=S.j, k=S.k, l=S.l, m=S.m, c=S.c, p=S.p, a=S.a, n=S.n, u=S.u, w=S.w, x=S.x, y=S.y, z=S.z}))
+        writefile(CFG, HS:JSONEncode({
+            j=S.j, k=S.k, l=S.l, m=S.m, c=S.c, p=S.p, a=S.a, n=S.n,
+            u=S.u, w=S.w, x=S.x, y=S.y, z=S.z, am=S.afMode
+        }))
     end)
 end
 local function lc()
     pcall(function()
         if isfolder(CF) and isfile(CFG) then
             local d = HS:JSONDecode(readfile(CFG))
-            if type(d) == "table" then for kk, vv in pairs(d) do if S[kk] ~= nil then S[kk] = vv end end end
+            if type(d) == "table" then
+                for kk, vv in pairs(d) do
+                    if kk == "am" then S.afMode = vv
+                    elseif S[kk] ~= nil then S[kk] = vv end
+                end
+            end
         end
     end)
 end
@@ -140,6 +149,26 @@ end
 local afBP = nil
 local lastQuestTry = 0
 local lastQuestNtf = 0
+
+local BOSS_KEYWORDS = {
+    "boss","king","queen","captain","magma","yeti","gorilla","bobby","fajita",
+    "smoke","desert","snow","marine","pirate","brute","cyborg","diamond","jeremy",
+    "obese","chief","warden","swan","lab","core","order","cursed","reborn",
+    "dragon","hydra","tiki","cake","peanut","castle","haunted","floating","great",
+    "tree","port","town"
+}
+
+local function isBoss(mob)
+    if not mob or not mob:IsA("Model") then return false end
+    local h = mob:FindFirstChild("Humanoid")
+    if not h then return false end
+    if h.MaxHealth and h.MaxHealth >= 800 then return true end
+    local nm = mob.Name:lower()
+    for _, kw in ipairs(BOSS_KEYWORDS) do
+        if nm:find(kw, 1, true) then return true end
+    end
+    return false
+end
 
 local function clearAF()
     if afBP then pcall(function() afBP:Destroy() end); afBP = nil end
@@ -334,18 +363,46 @@ local function equipWeapon()
     return nil
 end
 
-local function autoTick()
+local function attackTarget(mob)
     local c = LP.Character
     if not c then return end
     local r = c:FindFirstChild("HumanoidRootPart")
-    local h = c:FindFirstChild("Humanoid")
-    if not r or not h then return end
+    if not r then return end
+    if not afBP or afBP.Parent ~= r then
+        if afBP then afBP:Destroy() end
+        afBP = Instance.new("BodyPosition")
+        afBP.Name = "AFBP"
+        afBP.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+        afBP.P = 10000
+        afBP.D = 500
+        afBP.Parent = r
+    end
+    local mh = mob:FindFirstChild("HumanoidRootPart")
+    if mh then
+        local target = mh.Position + Vector3.new(0, 5, 0)
+        afBP.Position = target
+        pcall(function() r.CFrame = CFrame.new(target, mh.Position) end)
+    end
+    local tool = equipWeapon()
+    if tool then pcall(function() tool:Activate() end) end
+    pcall(function()
+        VU:CaptureController()
+        VU:Button1Down(Vector2.new(0,0))
+        task.wait(0.05)
+        VU:Button1Up(Vector2.new(0,0))
+    end)
+end
 
+local function findBoss()
+    local c = LP.Character
+    if not c then return nil end
+    local r = c:FindFirstChild("HumanoidRootPart")
+    if not r then return nil end
     local ef = WS:FindFirstChild("Enemies")
     local cl, bd = nil, math.huge
     if ef then
         for _, mb in pairs(ef:GetChildren()) do
-            if mb:IsA("Model") and mb ~= c then
+            if mb:IsA("Model") and mb ~= c and isBoss(mb) then
                 local mh = mb:FindFirstChild("HumanoidRootPart")
                 local mhum = mb:FindFirstChild("Humanoid")
                 if mh and mhum and mhum.Health > 0 then
@@ -355,32 +412,68 @@ local function autoTick()
             end
         end
     end
+    return cl
+end
 
-    if cl then
-        if not afBP or afBP.Parent ~= r then
-            if afBP then afBP:Destroy() end
-            afBP = Instance.new("BodyPosition")
-            afBP.Name = "AFBP"
-            afBP.MaxForce = Vector3.new(1e6, 1e6, 1e6)
-            afBP.P = 10000
-            afBP.D = 500
-            afBP.Parent = r
+local function findRegularEnemy()
+    local c = LP.Character
+    if not c then return nil end
+    local r = c:FindFirstChild("HumanoidRootPart")
+    if not r then return nil end
+    local ef = WS:FindFirstChild("Enemies")
+    local cl, bd = nil, math.huge
+    if ef then
+        for _, mb in pairs(ef:GetChildren()) do
+            if mb:IsA("Model") and mb ~= c and not isBoss(mb) then
+                local mh = mb:FindFirstChild("HumanoidRootPart")
+                local mhum = mb:FindFirstChild("Humanoid")
+                if mh and mhum and mhum.Health > 0 then
+                    local d = (mh.Position - r.Position).Magnitude
+                    if d < bd and d < S.c then bd = d; cl = mb end
+                end
+            end
         end
-        local mh = cl:FindFirstChild("HumanoidRootPart")
-        if mh then
-            local target = mh.Position + Vector3.new(0, 5, 0)
-            afBP.Position = target
-            pcall(function() r.CFrame = CFrame.new(target, mh.Position) end)
+    end
+    return cl
+end
+
+local function autoTick()
+    local c = LP.Character
+    if not c then return end
+    local r = c:FindFirstChild("HumanoidRootPart")
+    local h = c:FindFirstChild("Humanoid")
+    if not r or not h then return end
+
+    if S.afMode == "npc" then
+        local boss = findBoss()
+        if boss then
+            attackTarget(boss)
+            return
         end
-        local tool = equipWeapon()
-        if tool then pcall(function() tool:Activate() end) end
-        pcall(function()
-            VU:CaptureController()
-            VU:Button1Down(Vector2.new(0,0))
-            task.wait(0.05)
-            VU:Button1Up(Vector2.new(0,0))
-        end)
-        return
+        local reg = findRegularEnemy()
+        if reg then
+            attackTarget(reg)
+            return
+        end
+    else
+        local ef = WS:FindFirstChild("Enemies")
+        local cl, bd = nil, math.huge
+        if ef then
+            for _, mb in pairs(ef:GetChildren()) do
+                if mb:IsA("Model") and mb ~= c then
+                    local mh = mb:FindFirstChild("HumanoidRootPart")
+                    local mhum = mb:FindFirstChild("Humanoid")
+                    if mh and mhum and mhum.Health > 0 then
+                        local d = (mh.Position - r.Position).Magnitude
+                        if d < bd then bd = d; cl = mb end
+                    end
+                end
+            end
+        end
+        if cl then
+            attackTarget(cl)
+            return
+        end
     end
 
     if afBP then afBP:Destroy(); afBP = nil end
@@ -699,6 +792,38 @@ local function wSel(tab)
     end
 end
 
+local AFModeButtons = {}
+local function afModeSel(tab)
+    local fr = mkSec(tab, 80, "Auto Farm Mode")
+    local opts = {"Quest", "NPC Kill"}
+    local map = {Quest = "quest", ["NPC Kill"] = "npc"}
+    for i, nm in ipairs(opts) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0.48, -6, 0, 34)
+        b.Position = UDim2.new((i-1)*0.5, 6, 0, 30)
+        local active = (S.afMode == map[nm])
+        b.BackgroundColor3 = active and Color3.fromRGB(220,220,225) or Color3.fromRGB(35,35,40)
+        b.Text = nm
+        b.TextColor3 = active and Color3.fromRGB(10,10,12) or Color3.fromRGB(220,220,225)
+        b.TextSize = 12
+        b.Font = Enum.Font.GothamBold
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Parent = fr
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0,5)
+        AFModeButtons[nm] = b
+        b.MouseButton1Click:Connect(function()
+            S.afMode = map[nm]
+            for on, ob in pairs(AFModeButtons) do
+                local a = (on == nm)
+                ob.BackgroundColor3 = a and Color3.fromRGB(220,220,225) or Color3.fromRGB(35,35,40)
+                ob.TextColor3 = a and Color3.fromRGB(10,10,12) or Color3.fromRGB(220,220,225)
+            end
+            sc()
+        end)
+    end
+end
+
 local ILF, sBtns, iBtns = nil, {}, {}
 
 local function rbl()
@@ -751,13 +876,14 @@ local function tpTab(tab)
     addBt(tab, "Teleport to Selected", function() if S.s then tp2(S.s, false) end end)
     addBt(tab, "Fly to Selected (Noclip)", function() if S.s then tp2(S.s, true) end end)
     addBt(tab, "Stop Fly / Cancel TP", function()
+        clearAF()
         local c = LP.Character
         if c then local r = c:FindFirstChild("HumanoidRootPart"); if r then r.Anchored = false; r.Velocity = Vector3.zero end end
         S.t = false
     end)
 end
 
--- ============ 2D ESP ============
+-- 2D ESP
 local FRUITS = {"Rocket","Spin","Chop","Spring","Bomb","Smoke","Spike","Flame","Falcon","Ice","Sand","Dark","Diamond","Light","Rubber","Barrier","Ghost","Magma","Quake","Buddha","Love","Spider","Sound","Phoenix","Portal","Rumble","Pain","Blizzard","Gravity","Dough","Shadow","Control","Venom","Spirit","Mammoth","Gas","T-Rex","Dragon","Leopard","Kitsune"}
 local RAR = {Rocket=1,Spin=1,Chop=1,Spring=1,Bomb=1,Smoke=1,Spike=2,Flame=2,Falcon=2,Ice=2,Sand=2,Dark=2,Diamond=2,Light=2,Rubber=2,Barrier=2,Ghost=2,Magma=3,Quake=3,Buddha=3,Love=3,Spider=3,Sound=3,Phoenix=3,Portal=3,Rumble=3,Pain=3,Blizzard=3,Gravity=4,Dough=4,Shadow=4,Control=4,Venom=4,Spirit=4,Mammoth=4,Gas=4,["T-Rex"]=4,Dragon=5,Leopard=5,Kitsune=5}
 local FRUITS_LOW = {}
@@ -800,7 +926,6 @@ local function scanTargets()
     local t = {}
     local c = LP.Character
 
-    -- Enemies (always)
     local ef = WS:FindFirstChild("Enemies")
     if ef then
         for _, m in pairs(ef:GetChildren()) do
@@ -813,7 +938,6 @@ local function scanTargets()
         end
     end
 
-    -- Players
     if S.x then
         for _, p in pairs(Players:GetPlayers()) do
             if p ~= LP and p.Character then
@@ -830,7 +954,6 @@ local function scanTargets()
         end
     end
 
-    -- Fruits / Berries
     if S.y or S.z then
         local visited = {}
         local function scan(obj, depth)
@@ -937,7 +1060,7 @@ RS.RenderStepped:Connect(function()
             if root then
                 local pos = root.Position
                 local dist = (pos - camPos).Magnitude
-                local sp, onScreen = cam:WorldToViewportPoint(pos)
+                local sp = cam:WorldToViewportPoint(pos)
                 local g = espPool[obj] or makeESPGui(obj)
                 if sp.Z > 0 and sp.X >= 0 and sp.X <= vp.X and sp.Y >= 0 and sp.Y <= vp.Y then
                     active[obj] = true
@@ -991,7 +1114,6 @@ local function eTab(tab)
     addBt(tab, "Clear ESP", function() clearESP() end)
 end
 
--- ============ SPEED / JUMP ============
 local function apSpd(v) local c = LP.Character; if c and c:FindFirstChild("Humanoid") then c.Humanoid.WalkSpeed = v end end
 local function apJmp(v) local c = LP.Character; if c and c:FindFirstChild("Humanoid") then c.Humanoid.JumpPower = v; c.Humanoid.UseJumpPower = true end end
 local function hkHum(h)
@@ -1020,6 +1142,7 @@ addTg("Farm", "Auto Farm", "b", function(v)
         clearAF()
     end
 end)
+afModeSel("Farm")
 wSel("Farm")
 addSl("Farm", "Distance", "c", 50, 2000, 10, " studs", function() sc() end)
 addBt("Farm", "Take Quest Now", function()
@@ -1123,7 +1246,7 @@ task.spawn(function()
     while task.wait(30) do if S.a then VU:CaptureController(); VU:ClickButton1(Vector2.new(0,0)) end end
 end)
 
--- ============ FLY v1 ============
+-- FLY v1
 local FGUI = Instance.new("ScreenGui")
 FGUI.Name = "Fly"
 FGUI.ResetOnSpawn = false
