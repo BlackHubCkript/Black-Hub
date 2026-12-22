@@ -28,42 +28,30 @@ local S = {
 }
 
 local function tw(o, pr, t)
-    pcall(function()
-        TS:Create(o, TweenInfo.new(t or 0.2), pr):Play()
-    end)
+    pcall(function() TS:Create(o, TweenInfo.new(t or 0.2), pr):Play() end)
 end
-
 local function nt(t, d, du)
-    pcall(function()
-        SG:SetCore("SendNotification", {Title = t or "Black Hub", Text = d or "", Duration = du or 3})
-    end)
+    pcall(function() SG:SetCore("SendNotification", {Title = t or "Black Hub", Text = d or "", Duration = du or 3}) end)
 end
-
 local function cp(txt)
     pcall(function()
-        if setclipboard then setclipboard(txt)
-        elseif toclipboard then toclipboard(txt) end
+        if setclipboard then setclipboard(txt) elseif toclipboard then toclipboard(txt) end
     end)
 end
-
 local function sc()
     pcall(function()
         if not isfolder(CF) then makefolder(CF) end
         writefile(CFG, HS:JSONEncode({j=S.j, k=S.k, l=S.l, m=S.m, c=S.c, p=S.p, a=S.a, n=S.n, u=S.u, w=S.w, x=S.x, y=S.y, z=S.z}))
     end)
 end
-
 local function lc()
     pcall(function()
         if isfolder(CF) and isfile(CFG) then
             local d = HS:JSONDecode(readfile(CFG))
-            if type(d) == "table" then
-                for kk, vv in pairs(d) do if S[kk] ~= nil then S[kk] = vv end end
-            end
+            if type(d) == "table" then for kk, vv in pairs(d) do if S[kk] ~= nil then S[kk] = vv end end end
         end
     end)
 end
-
 lc()
 
 local ID = {
@@ -92,7 +80,7 @@ local function clr()
     if not c then return end
     local r = c:FindFirstChild("HumanoidRootPart")
     if not r then return end
-    for _, n in ipairs({"P1","P2","P3","P4"}) do
+    for _, n in ipairs({"P1","P2","P3","P4","AFBP"}) do
         local x = r:FindFirstChild(n)
         if x then x:Destroy() end
     end
@@ -116,9 +104,7 @@ local function tp2(isl, f)
             end
         end)
         tc = CFrame.new(isl[2])
-    else
-        tc = isl[2]
-    end
+    else tc = isl[2] end
     clr()
     if h then h.PlatformStand = false end
     if f then
@@ -150,6 +136,279 @@ local function tp2(isl, f)
     end
 end
 
+-- ============ AUTOFARM FUNCTIONS ============
+local afBP = nil
+local lastQuestTry = 0
+local lastQuestNtf = 0
+
+local function clearAF()
+    if afBP then pcall(function() afBP:Destroy() end); afBP = nil end
+    local c = LP.Character
+    if c then
+        local r = c:FindFirstChild("HumanoidRootPart")
+        if r then r.Anchored = false; r.Velocity = Vector3.zero end
+    end
+end
+
+local function tpAnchor(cframe)
+    local c = LP.Character
+    if not c then return end
+    local r = c:FindFirstChild("HumanoidRootPart")
+    if not r then return end
+    r.Velocity = Vector3.zero
+    r.RotVelocity = Vector3.zero
+    local was = r.Anchored
+    r.Anchored = true
+    r.CFrame = cframe
+    task.wait(0.1)
+    r.Anchored = was
+    task.wait(0.05)
+    r.CFrame = cframe
+end
+
+local npcCache, npcCacheTime = nil, 0
+local function findQuestNpc()
+    if os.clock() - npcCacheTime < 2 and npcCache ~= nil then
+        return npcCache.model, npcCache.prompt, npcCache.cd
+    end
+    local c = LP.Character
+    if not c then return nil end
+    local hrp = c:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+    local cpos = hrp.Position
+    local bm, bd, bp, bcd = nil, math.huge, nil, nil
+    local function chk(obj, depth)
+        if depth > 6 then return end
+        if obj:IsA("Model") and obj ~= c then
+            local prompt = obj:FindFirstChildOfClass("ProximityPrompt")
+            local cd = obj:FindFirstChildOfClass("ClickDetector")
+            if not prompt and not cd then
+                for _, d in pairs(obj:GetDescendants()) do
+                    if not prompt and d:IsA("ProximityPrompt") then prompt = d end
+                    if not cd and d:IsA("ClickDetector") then cd = d end
+                    if prompt and cd then break end
+                end
+            end
+            if prompt or cd then
+                local nh = obj:FindFirstChild("HumanoidRootPart") or obj:FindFirstChild("Head")
+                if nh then
+                    local txt = ""
+                    if prompt then txt = ((prompt.ActionText or "") .. " " .. (prompt.ObjectText or "") .. " " .. obj.Name):lower() end
+                    if cd then txt = txt .. " " .. obj.Name:lower() end
+                    local skip = txt:find("shop") or txt:find("buy") or txt:find("sell") or txt:find("store")
+                        or txt:find("dealer") or txt:find("fish") or txt:find("boat") or txt:find("upgrade")
+                        or txt:find("ability") or txt:find("spawn")
+                    if not skip then
+                        local isQ = txt:find("quest") or txt:find("talk") or txt:find("mission") or txt:find("bounty") or txt:find("accept") or txt:find("start")
+                        if isQ then
+                            local d = (nh.Position - cpos).Magnitude
+                            if d < bd then bm, bd, bp, bcd = obj, d, prompt, cd end
+                        end
+                    end
+                end
+            end
+        end
+        for _, ch in pairs(obj:GetChildren()) do
+            if ch:IsA("Folder") or ch:IsA("Model") then chk(ch, depth + 1) end
+        end
+    end
+    for _, ch in pairs(WS:GetChildren()) do chk(ch, 0) end
+    npcCache = {model=bm, prompt=bp, cd=bcd}
+    npcCacheTime = os.clock()
+    return bm, bp, bcd
+end
+
+local function tryAccDialog()
+    local accepted = false
+    local t0 = os.clock()
+    while os.clock() - t0 < 1.5 do
+        for _, obj in pairs(LP.PlayerGui:GetDescendants()) do
+            if obj:IsA("TextButton") or obj:IsA("ImageButton") then
+                local txt = (obj.Text or ""):lower()
+                local nm = (obj.Name or ""):lower()
+                if txt:find("accept") or txt == "yes" or txt == "ok" or txt:find("talk") or nm:find("accept") or nm == "yes" or nm:find("talk") then
+                    if obj.Visible ~= false then
+                        pcall(function() firesignal(obj.MouseButton1Click) end)
+                        pcall(function() firesignal(obj.Activated) end)
+                        pcall(function() obj:Activate() end)
+                        pcall(function()
+                            local vim = game:GetService("VirtualInputManager")
+                            local pos, size = obj.AbsolutePosition, obj.AbsoluteSize
+                            vim:SendMouseButtonEvent(pos.X + size.X/2, pos.Y + size.Y/2, 0, true, obj, 1)
+                            task.wait(0.05)
+                            vim:SendMouseButtonEvent(pos.X + size.X/2, pos.Y + size.Y/2, 0, false, obj, 1)
+                        end)
+                        accepted = true
+                        break
+                    end
+                end
+            end
+        end
+        if accepted then break end
+        task.wait(0.1)
+    end
+    if not accepted then
+        pcall(function()
+            VU:CaptureController()
+            VU:KeyDown(Enum.KeyCode.E)
+            task.wait(0.05)
+            VU:KeyUp(Enum.KeyCode.E)
+        end)
+    end
+    return accepted
+end
+
+local function takeQuest()
+    local npc, prompt, cd = findQuestNpc()
+    if not npc then return false, false, nil end
+    local nh = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head")
+    if not nh then return false, false, nil end
+    if afBP then afBP:Destroy(); afBP = nil end
+    tpAnchor(nh.CFrame + Vector3.new(0, 3, 0))
+    task.wait(0.2)
+    if prompt then
+        if fireproximityprompt then pcall(function() fireproximityprompt(prompt) end)
+        else pcall(function() prompt:Trigger() end) end
+    end
+    if cd then
+        if fireclickdetector then pcall(function() fireclickdetector(cd) end)
+        else pcall(function() cd:FireServer() end) end
+    end
+    pcall(function()
+        VU:CaptureController()
+        VU:KeyDown(Enum.KeyCode.E)
+        task.wait(0.05)
+        VU:KeyUp(Enum.KeyCode.E)
+    end)
+    task.wait(0.3)
+    local accepted = tryAccDialog()
+    return true, accepted, npc
+end
+
+local function equipWeapon()
+    local c = LP.Character
+    if not c then return nil end
+    if S.p == "Melee" then
+        local eq = c:FindFirstChildOfClass("Tool")
+        local bp = LP:FindFirstChild("Backpack")
+        if eq and bp then pcall(function() eq.Parent = bp end) end
+        return nil
+    end
+    local bp = LP:FindFirstChild("Backpack")
+    local function matches(tool)
+        local nm = tool.Name:lower()
+        local tt = (tool.ToolTip or ""):lower()
+        if S.p == "Sword" then
+            return nm:find("sword") or nm:find("cutlass") or nm:find("blade") or nm:find("saber") or nm:find("katana") or nm:find("trident") or nm:find("scythe") or nm:find("staff") or nm:find("wando")
+        elseif S.p == "Gun" then
+            return nm:find("gun") or nm:find("pistol") or nm:find("rifle") or nm:find("revolver") or nm:find("bazooka") or nm:find("shotgun") or nm:find("slingshot") or nm:find("flintlock") or nm:find("musket") or nm:find("cannon") or nm:find("bow") or nm:find("launcher")
+        elseif S.p == "Fruit" then
+            if tt:find("fruit") or tt:find("devil") then return true end
+            local fruits = {"bomb","flame","quake","light","rubber","spring","ice","magma","quicksand","dark","door","sand","buddha","portal","dough","control","gravity","venom","shadow","blizzard","sound","phoenix","pain","love","leopard","kitsune","mammoth","gas","trex","t-rex","rocket","spin","chop","barrier","smoke","spike","blade","ghost","revive","diamond","falcon","dragon","spirit","rumble"}
+            for _, fn in ipairs(fruits) do if nm:find(fn) then return true end end
+            return false
+        end
+        return false
+    end
+    local eq = c:FindFirstChildOfClass("Tool")
+    if eq and matches(eq) then return eq end
+    if eq and bp then pcall(function() eq.Parent = bp end) end
+    if bp then
+        for _, it in pairs(bp:GetChildren()) do
+            if it:IsA("Tool") and matches(it) then
+                pcall(function() it.Parent = c end)
+                task.wait(0.05)
+                return it
+            end
+        end
+    end
+    if bp then
+        for _, it in pairs(bp:GetChildren()) do
+            if it:IsA("Tool") then
+                pcall(function() it.Parent = c end)
+                task.wait(0.05)
+                return it
+            end
+        end
+    end
+    return nil
+end
+
+local function autoTick()
+    local c = LP.Character
+    if not c then return end
+    local r = c:FindFirstChild("HumanoidRootPart")
+    local h = c:FindFirstChild("Humanoid")
+    if not r or not h then return end
+
+    local ef = WS:FindFirstChild("Enemies")
+    local cl, bd = nil, math.huge
+    if ef then
+        for _, mb in pairs(ef:GetChildren()) do
+            if mb:IsA("Model") and mb ~= c then
+                local mh = mb:FindFirstChild("HumanoidRootPart")
+                local mhum = mb:FindFirstChild("Humanoid")
+                if mh and mhum and mhum.Health > 0 then
+                    local d = (mh.Position - r.Position).Magnitude
+                    if d < bd then bd = d; cl = mb end
+                end
+            end
+        end
+    end
+
+    if cl then
+        if not afBP or afBP.Parent ~= r then
+            if afBP then afBP:Destroy() end
+            afBP = Instance.new("BodyPosition")
+            afBP.Name = "AFBP"
+            afBP.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+            afBP.P = 10000
+            afBP.D = 500
+            afBP.Parent = r
+        end
+        local mh = cl:FindFirstChild("HumanoidRootPart")
+        if mh then
+            local target = mh.Position + Vector3.new(0, 5, 0)
+            afBP.Position = target
+            pcall(function() r.CFrame = CFrame.new(target, mh.Position) end)
+        end
+        local tool = equipWeapon()
+        if tool then pcall(function() tool:Activate() end) end
+        pcall(function()
+            VU:CaptureController()
+            VU:Button1Down(Vector2.new(0,0))
+            task.wait(0.05)
+            VU:Button1Up(Vector2.new(0,0))
+        end)
+        return
+    end
+
+    if afBP then afBP:Destroy(); afBP = nil end
+
+    if os.clock() - lastQuestTry > 2 then
+        lastQuestTry = os.clock()
+        local ok, accepted, npc = takeQuest()
+        if ok and npc then
+            if os.clock() - lastQuestNtf > 1.5 then
+                nt("Black Hub", accepted and ("Quest: " .. npc.Name) or ("Talked: " .. npc.Name))
+                lastQuestNtf = os.clock()
+            end
+        else
+            if os.clock() - lastQuestNtf > 5 then
+                nt("Black Hub", "No quest NPC nearby")
+                lastQuestNtf = os.clock()
+            end
+        end
+    end
+end
+
+task.spawn(function()
+    while task.wait(0.25) do
+        if S.b then pcall(autoTick) end
+    end
+end)
+
+-- ============ GUI ============
 local G = Instance.new("ScreenGui")
 G.Name = "BlackHub"
 G.ResetOnSpawn = false
@@ -278,8 +537,7 @@ CT2.BorderSizePixel = 0
 CT2.Parent = F
 
 local TN = {"Main","Info","Farm","PvP","ESP","Teleport","Ostr","Settings"}
-local TF = {}
-local TBT = {}
+local TF, TBT = {}, {}
 
 local function mkT(nm, idx)
     local b = Instance.new("TextButton")
@@ -295,7 +553,6 @@ local function mkT(nm, idx)
     b.Parent = TBB
     Instance.new("UICorner", b).CornerRadius = UDim.new(0,6)
     TBT[nm] = b
-
     local pg = Instance.new("ScrollingFrame")
     pg.Size = UDim2.new(1,-16,1,-16)
     pg.Position = UDim2.new(0,8,0,8)
@@ -312,7 +569,6 @@ local function mkT(nm, idx)
     lay.Padding = UDim.new(0,6)
     lay.SortOrder = Enum.SortOrder.LayoutOrder
     lay.Parent = pg
-
     b.MouseButton1Click:Connect(function()
         for tn, p in pairs(TF) do p.Visible = (tn == nm) end
         for tn, bb in pairs(TBT) do
@@ -504,7 +760,6 @@ end
 local EO = {}
 local FRUITS = {"Rocket","Spin","Chop","Spring","Bomb","Smoke","Spike","Flame","Falcon","Ice","Sand","Dark","Diamond","Light","Rubber","Barrier","Ghost","Magma","Quake","Buddha","Love","Spider","Sound","Phoenix","Portal","Rumble","Pain","Blizzard","Gravity","Dough","Shadow","Control","Venom","Spirit","Mammoth","Gas","T-Rex","Dragon","Leopard","Kitsune"}
 local RAR = {Rocket=1,Spin=1,Chop=1,Spring=1,Bomb=1,Smoke=1,Spike=2,Flame=2,Falcon=2,Ice=2,Sand=2,Dark=2,Diamond=2,Light=2,Rubber=2,Barrier=2,Ghost=2,Magma=3,Quake=3,Buddha=3,Love=3,Spider=3,Sound=3,Phoenix=3,Portal=3,Rumble=3,Pain=3,Blizzard=3,Gravity=4,Dough=4,Shadow=4,Control=4,Venom=4,Spirit=4,Mammoth=4,Gas=4,["T-Rex"]=4,Dragon=5,Leopard=5,Kitsune=5}
-
 local function fCol(n)
     local r = RAR[n] or 1
     if r == 1 then return Color3.fromRGB(200,200,200) end
@@ -513,13 +768,11 @@ local function fCol(n)
     if r == 4 then return Color3.fromRGB(255,165,0) end
     return Color3.fromRGB(255,60,60)
 end
-
 local BCOL = {Smoke=Color3.fromRGB(180,180,180), Flame=Color3.fromRGB(255,120,0), Ice=Color3.fromRGB(120,200,255), Light=Color3.fromRGB(255,230,100), Dark=Color3.fromRGB(120,0,160), Magma=Color3.fromRGB(255,60,0), Rubber=Color3.fromRGB(160,100,50), Quake=Color3.fromRGB(200,200,200), Revive=Color3.fromRGB(255,255,100), Bomb=Color3.fromRGB(255,100,100)}
 local function bCol(n)
     for bn, col in pairs(BCOL) do if n:lower():find(bn:lower(), 1, true) then return col end end
     return Color3.fromRGB(200,200,200)
 end
-
 local function clrE()
     for _, d in pairs(EO) do
         if d.h then pcall(function() d.h:Destroy() end) end
@@ -527,7 +780,6 @@ local function clrE()
     end
     EO = {}
 end
-
 local function rmE(m)
     local d = EO[m]
     if d then
@@ -536,7 +788,6 @@ local function rmE(m)
         EO[m] = nil
     end
 end
-
 local function addE(m, col, txt)
     local d = EO[m]
     if d and d.h and d.h.Parent then
@@ -552,7 +803,6 @@ local function addE(m, col, txt)
     l.Size = UDim2.new(1,0,1,0); l.BackgroundTransparency = 1; l.Text = txt; l.TextColor3 = col; l.TextSize = 13; l.Font = Enum.Font.GothamBold; l.TextStrokeTransparency = 0.3; l.Parent = b
     EO[m] = {h=h,b=b,l=l}
 end
-
 local function updE()
     if not S.w then clrE(); return end
     local c = LP.Character
@@ -560,7 +810,6 @@ local function updE()
     local hrp = c:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
     local cpos = hrp.Position
-
     local ef = WS:FindFirstChild("Enemies")
     if ef then
         for _, mob in pairs(ef:GetChildren()) do
@@ -573,7 +822,6 @@ local function updE()
             end
         end
     end
-
     if S.x then
         for _, p in pairs(Players:GetPlayers()) do
             if p ~= LP and p.Character then
@@ -590,7 +838,6 @@ local function updE()
             end
         end
     end
-
     if S.y then
         for _, obj in pairs(WS:GetChildren()) do
             for _, fn in ipairs(FRUITS) do
@@ -602,7 +849,6 @@ local function updE()
             end
         end
     end
-
     if S.z then
         for _, obj in pairs(WS:GetChildren()) do
             if obj.Name:lower():find("berry") then
@@ -612,7 +858,6 @@ local function updE()
         end
     end
 end
-
 local function eTab(tab)
     addTg(tab, "ESP Enabled", "w", function(v) if v then pcall(updE) else clrE() end end)
     addTg(tab, "ESP Players", "x", function() end)
@@ -630,7 +875,6 @@ local function hkHum(h)
     h:GetPropertyChangedSignal("JumpPower"):Connect(function() if S.m and h.JumpPower ~= S.k then h.JumpPower = S.k end end)
 end
 local function hkChr(c) if not c then return end; local h = c:WaitForChild("Humanoid", 10); if h then hkHum(h) end end
-
 if LP.Character then hkChr(LP.Character) end
 LP.CharacterAdded:Connect(hkChr)
 
@@ -645,11 +889,19 @@ addBt("Main", "Respawn", function() if LP.Character then LP.Character:BreakJoint
 
 addTg("Farm", "Auto Farm", "b", function(v)
     nt("Black Hub", v and "Auto Farm ON" or "Auto Farm OFF")
-    if not v then local c = LP.Character; if c then local r = c:FindFirstChild("HumanoidRootPart"); if r then r.Velocity = Vector3.zero; r.Anchored = false end end end
+    if v then
+        if S.g then S.g = false; clr() end
+    else
+        clearAF()
+    end
 end)
 wSel("Farm")
 addSl("Farm", "Distance", "c", 50, 2000, 10, " studs", function() sc() end)
-addBt("Farm", "Take Quest Now", function() nt("Black Hub", "Searching NPC...") end)
+addBt("Farm", "Take Quest Now", function()
+    lastQuestTry = 0
+    lastQuestNtf = 0
+    nt("Black Hub", "Searching quest...")
+end)
 
 addTg("PvP", "Aimbot", "d")
 addTg("PvP", "Kill Aura", "e")
@@ -742,143 +994,6 @@ RS.Heartbeat:Connect(function()
     end
 end)
 
-local lastQuestTry = 0
-local function findQuestNpc()
-    local c = LP.Character
-    if not c then return nil end
-    local hrp = c:FindFirstChild("HumanoidRootPart")
-    if not hrp then return nil end
-    local cpos = hrp.Position
-    local bm, bd, bp = nil, math.huge, nil
-    local function chk(obj, depth)
-        if depth > 3 then return end
-        if obj:IsA("Model") then
-            local prompt = obj:FindFirstChildOfClass("ProximityPrompt")
-            if not prompt then
-                for _, d in pairs(obj:GetDescendants()) do if d:IsA("ProximityPrompt") then prompt = d break end end
-            end
-            if prompt then
-                local nh = obj:FindFirstChild("HumanoidRootPart") or obj:FindFirstChild("Head")
-                if nh then
-                    local txt = ((prompt.ActionText or "") .. " " .. (prompt.ObjectText or "") .. " " .. obj.Name):lower()
-                    local skip = txt:find("shop") or txt:find("buy") or txt:find("sell") or txt:find("store") or txt:find("dealer") or txt:find("fish") or txt:find("boat") or txt:find("upgrade") or txt:find("ability") or txt:find("spawn")
-                    if not skip then
-                        if txt:find("quest") or txt:find("talk") or txt:find("mission") or txt:find("bounty") then
-                            local d = (nh.Position - cpos).Magnitude
-                            if d < bd then bm, bd, bp = obj, d, prompt end
-                        end
-                    end
-                end
-            end
-        end
-        for _, ch in pairs(obj:GetChildren()) do
-            if ch:IsA("Folder") or ch:IsA("Model") then chk(ch, depth + 1) end
-        end
-    end
-    for _, ch in pairs(WS:GetChildren()) do chk(ch, 0) end
-    return bm, bp
-end
-
-local function tryAcc()
-    task.wait(0.3)
-    local found = false
-    for _, obj in pairs(LP.PlayerGui:GetDescendants()) do
-        if obj:IsA("TextButton") or obj:IsA("ImageButton") then
-            local txt = (obj.Text or ""):lower()
-            local nm = (obj.Name or ""):lower()
-            if txt:find("accept") or txt == "yes" or txt == "ok" or txt:find("talk") or nm:find("accept") or nm == "yes" then
-                if obj.Visible ~= false then
-                    pcall(function() firesignal(obj.MouseButton1Click) end)
-                    pcall(function() firesignal(obj.Activated) end)
-                    pcall(function() obj:Activate() end)
-                    found = true
-                    break
-                end
-            end
-        end
-    end
-    if not found then
-        pcall(function()
-            VU:CaptureController()
-            VU:KeyDown(Enum.KeyCode.E)
-            task.wait(0.05)
-            VU:KeyUp(Enum.KeyCode.E)
-        end)
-    end
-    task.wait(0.3)
-    return found
-end
-
-local function autoTick()
-    local c = LP.Character
-    if not c then return end
-    local r = c:FindFirstChild("HumanoidRootPart")
-    local h = c:FindFirstChild("Humanoid")
-    if not r or not h then return end
-
-    local ef = WS:FindFirstChild("Enemies")
-    local cl, bd = nil, math.huge
-    if ef then
-        for _, mb in pairs(ef:GetChildren()) do
-            if mb:IsA("Model") and mb ~= c then
-                local mh = mb:FindFirstChild("HumanoidRootPart")
-                local mhum = mb:FindFirstChild("Humanoid")
-                if mh and mhum and mhum.Health > 0 then
-                    local d = (mh.Position - r.Position).Magnitude
-                    if d < bd and d < S.c then bd = d; cl = mb end
-                end
-            end
-        end
-    end
-
-    if cl then
-        local mh = cl:FindFirstChild("HumanoidRootPart")
-        if mh then r.CFrame = CFrame.new(mh.Position + Vector3.new(0,5,0), mh.Position) end
-        local tool = c:FindFirstChildOfClass("Tool")
-        if not tool then
-            local bp = LP:FindFirstChild("Backpack")
-            if bp then
-                for _, it in pairs(bp:GetChildren()) do
-                    if it:IsA("Tool") then pcall(function() it.Parent = c end); task.wait(0.05); break end
-                end
-            end
-            tool = c:FindFirstChildOfClass("Tool")
-        end
-        if tool then pcall(function() tool:Activate() end) end
-        pcall(function()
-            VU:CaptureController()
-            VU:Button1Down(Vector2.new(0,0))
-            task.wait(0.06)
-            VU:Button1Up(Vector2.new(0,0))
-        end)
-        return
-    end
-
-    if os.clock() - lastQuestTry > 2 then
-        lastQuestTry = os.clock()
-        local npc, prompt = findQuestNpc()
-        if npc and prompt then
-            local nh = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head")
-            if nh then
-                r.Velocity = Vector3.zero
-                r.CFrame = nh.CFrame + Vector3.new(0,3,0)
-                task.wait(0.25)
-                pcall(function() prompt:Trigger() end)
-                task.wait(0.2)
-                local acc = tryAcc()
-                nt("Black Hub", acc and ("Quest: " .. npc.Name) or ("Talked: " .. npc.Name))
-                task.wait(0.3)
-            end
-        else
-            if os.clock() - lastQuestTry > 5 then nt("Black Hub", "No quest NPC nearby") end
-        end
-    end
-end
-
-task.spawn(function()
-    while task.wait(0.25) do if S.b then pcall(autoTick) end end
-end)
-
 task.spawn(function()
     while task.wait(30) do if S.a then VU:CaptureController(); VU:ClickButton1(Vector2.new(0,0)) end end
 end)
@@ -923,7 +1038,6 @@ local function arBtn(txt, pos, dn)
     local function rls() if S.v == dn then S.v = "stop" end; b.BackgroundColor3 = Color3.fromRGB(28,28,32); b.TextColor3 = Color3.fromRGB(240,240,245) end
     b.MouseButton1Down:Connect(prs); b.MouseButton1Up:Connect(rls); b.MouseLeave:Connect(rls)
 end
-
 arBtn("↑", UDim2.new(0.5,-27,0,60), "up")
 arBtn("↓", UDim2.new(0.5,-27,0,120), "down")
 arBtn("←", UDim2.new(0.5,-87,0,90), "left")
@@ -931,12 +1045,10 @@ arBtn("→", UDim2.new(0.5,33,0,90), "right")
 
 local SL = Instance.new("TextLabel"); SL.Size = UDim2.new(1,-20,0,16); SL.Position = UDim2.new(0,10,0,180); SL.BackgroundTransparency = 1
 SL.Text = "Speed: " .. tostring(S.u); SL.TextColor3 = Color3.fromRGB(220,220,225); SL.TextSize = 12; SL.Font = Enum.Font.GothamBold; SL.TextXAlignment = Enum.TextXAlignment.Left; SL.Parent = FF
-
 local SB = Instance.new("Frame"); SB.Size = UDim2.new(1,-20,0,6); SB.Position = UDim2.new(0,10,0,202); SB.BackgroundColor3 = Color3.fromRGB(38,38,43); SB.BorderSizePixel = 0; SB.Parent = FF
 Instance.new("UICorner", SB).CornerRadius = UDim.new(0,3)
 local SF = Instance.new("Frame"); SF.Size = UDim2.new((S.u-10)/290,0,1,0); SF.BackgroundColor3 = Color3.fromRGB(220,220,225); SF.BorderSizePixel = 0; SF.Parent = SB
 Instance.new("UICorner", SF).CornerRadius = UDim.new(0,3)
-
 local sdr = false
 local function upS(x)
     local rl = math.clamp((x - SB.AbsolutePosition.X) / SB.AbsoluteSize.X, 0, 1)
