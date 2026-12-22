@@ -136,7 +136,7 @@ local function tp2(isl, f)
     end
 end
 
--- ============ AUTOFARM FUNCTIONS ============
+-- ============ AUTOFARM ============
 local afBP = nil
 local lastQuestTry = 0
 local lastQuestNtf = 0
@@ -757,9 +757,13 @@ local function tpTab(tab)
     end)
 end
 
-local EO = {}
+-- ============ 2D ESP ============
 local FRUITS = {"Rocket","Spin","Chop","Spring","Bomb","Smoke","Spike","Flame","Falcon","Ice","Sand","Dark","Diamond","Light","Rubber","Barrier","Ghost","Magma","Quake","Buddha","Love","Spider","Sound","Phoenix","Portal","Rumble","Pain","Blizzard","Gravity","Dough","Shadow","Control","Venom","Spirit","Mammoth","Gas","T-Rex","Dragon","Leopard","Kitsune"}
 local RAR = {Rocket=1,Spin=1,Chop=1,Spring=1,Bomb=1,Smoke=1,Spike=2,Flame=2,Falcon=2,Ice=2,Sand=2,Dark=2,Diamond=2,Light=2,Rubber=2,Barrier=2,Ghost=2,Magma=3,Quake=3,Buddha=3,Love=3,Spider=3,Sound=3,Phoenix=3,Portal=3,Rumble=3,Pain=3,Blizzard=3,Gravity=4,Dough=4,Shadow=4,Control=4,Venom=4,Spirit=4,Mammoth=4,Gas=4,["T-Rex"]=4,Dragon=5,Leopard=5,Kitsune=5}
+local FRUITS_LOW = {}
+for _, fn in ipairs(FRUITS) do FRUITS_LOW[fn:lower()] = fn end
+local BCOL = {Smoke=Color3.fromRGB(180,180,180), Flame=Color3.fromRGB(255,120,0), Ice=Color3.fromRGB(120,200,255), Light=Color3.fromRGB(255,230,100), Dark=Color3.fromRGB(120,0,160), Magma=Color3.fromRGB(255,60,0), Rubber=Color3.fromRGB(160,100,50), Quake=Color3.fromRGB(200,200,200), Revive=Color3.fromRGB(255,255,100), Bomb=Color3.fromRGB(255,100,100)}
+
 local function fCol(n)
     local r = RAR[n] or 1
     if r == 1 then return Color3.fromRGB(200,200,200) end
@@ -768,105 +772,226 @@ local function fCol(n)
     if r == 4 then return Color3.fromRGB(255,165,0) end
     return Color3.fromRGB(255,60,60)
 end
-local BCOL = {Smoke=Color3.fromRGB(180,180,180), Flame=Color3.fromRGB(255,120,0), Ice=Color3.fromRGB(120,200,255), Light=Color3.fromRGB(255,230,100), Dark=Color3.fromRGB(120,0,160), Magma=Color3.fromRGB(255,60,0), Rubber=Color3.fromRGB(160,100,50), Quake=Color3.fromRGB(200,200,200), Revive=Color3.fromRGB(255,255,100), Bomb=Color3.fromRGB(255,100,100)}
 local function bCol(n)
     for bn, col in pairs(BCOL) do if n:lower():find(bn:lower(), 1, true) then return col end end
     return Color3.fromRGB(200,200,200)
 end
-local function clrE()
-    for _, d in pairs(EO) do
-        if d.h then pcall(function() d.h:Destroy() end) end
-        if d.b then pcall(function() d.b:Destroy() end) end
-    end
-    EO = {}
+
+local espGui = Instance.new("ScreenGui")
+espGui.Name = "BlackHubESP"
+espGui.ResetOnSpawn = false
+espGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+espGui.IgnoreGuiInset = true
+espGui.Parent = LP:WaitForChild("PlayerGui")
+
+local espTargets = {}
+local espPool = {}
+
+local function getRoot(obj)
+    if obj:IsA("BasePart") then return obj end
+    return obj:FindFirstChild("HumanoidRootPart") or obj:FindFirstChild("Handle") or obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
 end
-local function rmE(m)
-    local d = EO[m]
-    if d then
-        if d.h then pcall(function() d.h:Destroy() end) end
-        if d.b then pcall(function() d.b:Destroy() end) end
-        EO[m] = nil
-    end
+
+local function addTarget(t, obj, color, label, kind)
+    table.insert(t, {obj=obj, color=color, label=label, kind=kind})
 end
-local function addE(m, col, txt)
-    local d = EO[m]
-    if d and d.h and d.h.Parent then
-        d.h.FillColor = col; d.h.OutlineColor = col
-        if d.l then d.l.Text = txt; d.l.TextColor3 = col end
-        return
-    end
-    local h = Instance.new("Highlight")
-    h.FillColor = col; h.FillTransparency = 0.6; h.OutlineColor = col; h.OutlineTransparency = 0; h.Adornee = m; h.Parent = m
-    local b = Instance.new("BillboardGui")
-    b.Size = UDim2.new(0,220,0,40); b.StudsOffset = Vector3.new(0,4,0); b.AlwaysOnTop = true; b.MaxDistance = 1000; b.Adornee = m; b.Parent = m
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1,0,1,0); l.BackgroundTransparency = 1; l.Text = txt; l.TextColor3 = col; l.TextSize = 13; l.Font = Enum.Font.GothamBold; l.TextStrokeTransparency = 0.3; l.Parent = b
-    EO[m] = {h=h,b=b,l=l}
-end
-local function updE()
-    if not S.w then clrE(); return end
+
+local function scanTargets()
+    local t = {}
     local c = LP.Character
-    if not c then return end
-    local hrp = c:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    local cpos = hrp.Position
+
+    -- Enemies (always)
     local ef = WS:FindFirstChild("Enemies")
     if ef then
-        for _, mob in pairs(ef:GetChildren()) do
-            if mob:IsA("Model") and mob ~= c then
-                local h = mob:FindFirstChild("Humanoid")
-                local mh = mob:FindFirstChild("HumanoidRootPart")
-                if h and mh and h.Health > 0 then
-                    addE(mob, Color3.fromRGB(255,70,70), mob.Name .. " (" .. math.floor((mh.Position-cpos).Magnitude) .. "m)")
-                else rmE(mob) end
+        for _, m in pairs(ef:GetChildren()) do
+            if m:IsA("Model") and m ~= c then
+                local h = m:FindFirstChild("Humanoid")
+                if h and h.Health > 0 then
+                    addTarget(t, m, Color3.fromRGB(255,70,70), m.Name, "enemy")
+                end
             end
         end
     end
+
+    -- Players
     if S.x then
         for _, p in pairs(Players:GetPlayers()) do
             if p ~= LP and p.Character then
-                local hr = p.Character:FindFirstChild("HumanoidRootPart")
                 local h = p.Character:FindFirstChild("Humanoid")
-                if h and hr and h.Health > 0 then
+                if h and h.Health > 0 then
                     local lvl = "?"
                     pcall(function()
                         local ls = p:FindFirstChild("leaderstats")
                         if ls and ls:FindFirstChild("Level") then lvl = tostring(ls.Level.Value) end
                     end)
-                    addE(p.Character, Color3.fromRGB(70,255,130), p.Name .. " [" .. lvl .. "] (" .. math.floor((hr.Position-cpos).Magnitude) .. "m)")
-                else rmE(p.Character) end
-            end
-        end
-    end
-    if S.y then
-        for _, obj in pairs(WS:GetChildren()) do
-            for _, fn in ipairs(FRUITS) do
-                if obj.Name == fn or obj.Name:lower():find(fn:lower(), 1, true) then
-                    local pos = obj:FindFirstChild("Handle") or obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart
-                    if pos then addE(obj, fCol(fn), fn .. " (" .. math.floor((pos.Position-cpos).Magnitude) .. "m)") end
-                    break
+                    addTarget(t, p.Character, Color3.fromRGB(70,255,130), p.Name .. " [" .. lvl .. "]", "player")
                 end
             end
         end
     end
-    if S.z then
-        for _, obj in pairs(WS:GetChildren()) do
-            if obj.Name:lower():find("berry") then
-                local pos = obj:FindFirstChild("Handle") or obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart
-                if pos then addE(obj, bCol(obj.Name), obj.Name .. " (" .. math.floor((pos.Position-cpos).Magnitude) .. "m)") end
+
+    -- Fruits / Berries
+    if S.y or S.z then
+        local visited = {}
+        local function scan(obj, depth)
+            if depth > 3 then return end
+            if visited[obj] then return end
+            visited[obj] = true
+            if obj ~= c and not obj:FindFirstChildOfClass("Humanoid") then
+                local low = obj.Name:lower()
+                if S.y then
+                    for fl, fn in pairs(FRUITS_LOW) do
+                        if low:find(fl, 1, true) then
+                            addTarget(t, obj, fCol(fn), fn, "fruit")
+                            break
+                        end
+                    end
+                end
+                if S.z and low:find("berry", 1, true) then
+                    addTarget(t, obj, bCol(obj.Name), obj.Name, "berry")
+                end
+            end
+            for _, ch in pairs(obj:GetChildren()) do
+                if ch:IsA("Folder") or ch:IsA("Model") or ch:IsA("Tool") then
+                    scan(ch, depth + 1)
+                end
+            end
+        end
+        local ef2 = WS:FindFirstChild("Enemies")
+        for _, ch in pairs(WS:GetChildren()) do
+            if ch ~= ef2 and ch ~= c then
+                if ch:IsA("Folder") or ch:IsA("Model") or ch:IsA("Tool") then
+                    scan(ch, 0)
+                elseif ch:IsA("BasePart") then
+                    local low = ch.Name:lower()
+                    if S.y then for fl, fn in pairs(FRUITS_LOW) do if low:find(fl, 1, true) then addTarget(t, ch, fCol(fn), fn, "fruit"); break end end end
+                    if S.z and low:find("berry", 1, true) then addTarget(t, ch, bCol(ch.Name), ch.Name, "berry") end
+                end
             end
         end
     end
-end
-local function eTab(tab)
-    addTg(tab, "ESP Enabled", "w", function(v) if v then pcall(updE) else clrE() end end)
-    addTg(tab, "ESP Players", "x", function() end)
-    addTg(tab, "ESP Fruits", "y", function() end)
-    addTg(tab, "ESP Berries", "z", function() end)
-    addBt(tab, "Refresh ESP", function() updE() end)
-    addBt(tab, "Clear ESP", function() clrE() end)
+
+    espTargets = t
 end
 
+local function clearESP()
+    espTargets = {}
+    for _, g in pairs(espPool) do
+        pcall(function() g.lbl:Destroy() end)
+        pcall(function() g.box:Destroy() end)
+        pcall(function() g.stroke:Destroy() end)
+    end
+    espPool = {}
+end
+
+local function makeESPGui(obj)
+    local box = Instance.new("Frame")
+    box.BackgroundTransparency = 1
+    box.BorderSizePixel = 0
+    box.Visible = false
+    box.ZIndex = 20
+    box.Parent = espGui
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Thickness = 1.5
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Color = Color3.new(1,1,1)
+    stroke.Parent = box
+
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Size = UDim2.new(0, 240, 0, 18)
+    lbl.AnchorPoint = Vector2.new(0.5, 1)
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 13
+    lbl.TextColor3 = Color3.new(1,1,1)
+    lbl.TextStrokeTransparency = 0
+    lbl.TextStrokeColor3 = Color3.new(0,0,0)
+    lbl.Visible = false
+    lbl.ZIndex = 21
+    lbl.Parent = espGui
+
+    local g = {lbl=lbl, box=box, stroke=stroke}
+    espPool[obj] = g
+    return g
+end
+
+RS.RenderStepped:Connect(function()
+    if not S.w then
+        for _, g in pairs(espPool) do
+            g.lbl.Visible = false
+            g.box.Visible = false
+        end
+        return
+    end
+    local cam = WS.CurrentCamera
+    if not cam then return end
+    local vp = cam.ViewportSize
+    local camPos = cam.CFrame.Position
+    local active = {}
+
+    for _, t in ipairs(espTargets) do
+        local obj = t.obj
+        if obj and obj.Parent then
+            local root = getRoot(obj)
+            if root then
+                local pos = root.Position
+                local dist = (pos - camPos).Magnitude
+                local sp, onScreen = cam:WorldToViewportPoint(pos)
+                local g = espPool[obj] or makeESPGui(obj)
+                if sp.Z > 0 and sp.X >= 0 and sp.X <= vp.X and sp.Y >= 0 and sp.Y <= vp.Y then
+                    active[obj] = true
+                    g.lbl.Visible = true
+                    g.box.Visible = true
+                    g.lbl.Position = UDim2.new(0, sp.X, 0, sp.Y - 6)
+                    g.lbl.Text = t.label .. " (" .. math.floor(dist) .. "m)"
+                    g.lbl.TextColor3 = t.color
+                    local hgt = math.clamp(2200 / math.max(dist, 8), 14, 180)
+                    local wid = hgt * 0.55
+                    g.box.Size = UDim2.new(0, wid, 0, hgt)
+                    g.box.Position = UDim2.new(0, sp.X - wid/2, 0, sp.Y - hgt/2)
+                    g.stroke.Color = t.color
+                else
+                    active[obj] = true
+                    g.lbl.Visible = false
+                    g.box.Visible = false
+                end
+            end
+        end
+    end
+
+    for obj, g in pairs(espPool) do
+        if not active[obj] then
+            pcall(function() g.lbl:Destroy() end)
+            pcall(function() g.box:Destroy() end)
+            pcall(function() g.stroke:Destroy() end)
+            espPool[obj] = nil
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(2.5) do
+        if S.w then pcall(scanTargets) end
+    end
+end)
+
+local function eTab(tab)
+    addTg(tab, "ESP Enabled", "w", function(v)
+        if v then
+            pcall(scanTargets)
+        else
+            clearESP()
+        end
+    end)
+    addTg(tab, "ESP Players", "x", function() if S.w then pcall(scanTargets) end end)
+    addTg(tab, "ESP Fruits", "y", function() if S.w then pcall(scanTargets) end end)
+    addTg(tab, "ESP Berries", "z", function() if S.w then pcall(scanTargets) end end)
+    addBt(tab, "Refresh ESP", function() pcall(scanTargets) end)
+    addBt(tab, "Clear ESP", function() clearESP() end)
+end
+
+-- ============ SPEED / JUMP ============
 local function apSpd(v) local c = LP.Character; if c and c:FindFirstChild("Humanoid") then c.Humanoid.WalkSpeed = v end end
 local function apJmp(v) local c = LP.Character; if c and c:FindFirstChild("Humanoid") then c.Humanoid.JumpPower = v; c.Humanoid.UseJumpPower = true end end
 local function hkHum(h)
@@ -998,6 +1123,7 @@ task.spawn(function()
     while task.wait(30) do if S.a then VU:CaptureController(); VU:ClickButton1(Vector2.new(0,0)) end end
 end)
 
+-- ============ FLY v1 ============
 local FGUI = Instance.new("ScreenGui")
 FGUI.Name = "Fly"
 FGUI.ResetOnSpawn = false
@@ -1122,17 +1248,13 @@ UIS.InputChanged:Connect(function(i)
 end)
 
 X.MouseButton1Click:Connect(function()
-    sc(); G:Destroy(); FGUI:Destroy()
+    sc(); G:Destroy(); FGUI:Destroy(); espGui:Destroy()
 end)
 
 local mn2 = false
 MN.MouseButton1Click:Connect(function()
     mn2 = not mn2
     F.Size = mn2 and UDim2.new(0,540,0,37) or UDim2.new(0,540,0,420)
-end)
-
-task.spawn(function()
-    while task.wait(0.5) do if S.w then pcall(updE) end end
 end)
 
 pcall(function() nt("Black Hub", "Loaded 1.7 | " .. S.r) end)
